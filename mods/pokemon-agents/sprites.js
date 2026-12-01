@@ -134,16 +134,19 @@ export async function loadSprite(id) {
   return meta;
 }
 
-// The picker's menu icons (40x30, doubled when ImageMagick is there). One download for all 151.
+// The picker's menu icons (40x30, doubled when ImageMagick is there). One download for the
+// ones the picker shows that aren't on disk yet.
 export const iconPath = (id) => `${DATA_REL}/icons/${id}.png`;
 
-export async function ensureIcons(count) {
+export async function ensureIcons(ids) {
   const dir = `${DATA}/icons`;
-  const marker = `${dir}/ready`;
-  if (await fs.exists(marker).catch(() => false)) return;
   await fs.mkdir(dir, { recursive: true });
   const pairs = [];
-  for (let id = 1; id <= count; id++) pairs.push([`${dir}/${id}.png`, `${ICONS}/${id}.png`]);
+  for (const id of ids) {
+    const file = `${dir}/${id}.png`;
+    if (!(await fs.exists(file).catch(() => false))) pairs.push([file, `${ICONS}/${id}.png`]);
+  }
+  if (!pairs.length) return;
   const args = ["-sfL", "--retry", "2", "--connect-timeout", "10", "--parallel", "--parallel-max", "16"];
   for (const [file, url] of pairs) args.push("-o", file, url);
   const r = await exec("curl", args);
@@ -151,5 +154,4 @@ export async function ensureIcons(count) {
   if (await imageMagick()) {
     await im("mogrify", ["-scale", "200%", ...pairs.map(([file]) => file)]).catch(() => null);
   }
-  await fs.writeFile(marker, String(Date.now()));
 }

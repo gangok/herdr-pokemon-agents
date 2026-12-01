@@ -1,7 +1,8 @@
 # Pokémon agents
 
 A strip along the bottom of the Herdr window where every agent is a pixel-art
-Pokémon from the first 151. Working agents walk back and forth, idle ones
+Pokémon: one you own in PokeTokenBar when you use it, else one of the first
+151. Working agents walk back and forth, idle ones
 stroll and fall asleep after a while, a blocked agent stops and shows a
 pulsing "!", and a finished one shows a "✓". Click a Pokémon to jump to its
 agent; right-click it to choose which Pokémon it is.
@@ -43,7 +44,7 @@ agent; right-click it to choose which Pokémon it is.
   "Install ImageMagick (magick) to see the Pokémon".
 - **The picker** (dialog, 640×560): title "Choose a Pokémon" (15 px
   semibold), a line "for <tag> · now <Pokémon>", a search input with an
-  `accent` border, then a scrolling grid of all 151 in Pokédex order: 92×96
+  `accent` border, then a scrolling grid of the pool (below) in Pokédex order: 92×96
   cells with the Gen VII menu icon (80×60), `#025` in `dim` and the name.
   The current pick has an `accent` border and `selected` background.
 
@@ -71,6 +72,13 @@ agent; right-click it to choose which Pokémon it is.
   the same pane keeps the same Pokémon.
 - **New agents** get a Pokémon from a hash of their pane id, skipping ones
   already on screen, and that pick is saved at once so it never shifts.
+- **The pool**: the Pokémon you own in PokeTokenBar, else the first 151.
+  Owned follows PokeTokenBar's Pokédex rule (`CompanionState.ownsSpecies`):
+  every id in each `dex[].chainOrder`, plus `active.pathIDs` up to
+  `active.stageIndex`. A pool smaller than the agents repeats Pokémon; a saved
+  pick outside the pool is picked again. The title reads "Choose from your
+  PokeTokenBar collection" then. Nothing is picked or saved until the first
+  read is done, or picks from the wrong pool would overwrite saved ones.
 - **Key** (optional, `keys.json`): `alt-shift-p` → `pokemon-agents.pick`
   opens the picker for the focused agent (else the first one).
 
@@ -110,7 +118,14 @@ agent; right-click it to choose which Pokémon it is.
     visible box with `-coalesce -background none -flatten -format %@ info:`
     and store sizes and boxes in `meta.json`, written last as the "done" mark.
   - Picker icons: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-vii/icons/<id>.png`,
-    all 151 in one `curl --parallel` call, then one `magick mogrify -scale 200%`.
+    the shown ones not on disk yet in one `curl --parallel` call, then one
+    `magick mogrify -scale 200%`.
+- **PokeTokenBar** (`collection.js`): reads
+  `~/Library/Application Support/PokeTokenBar/companion-state.json` with
+  `fs/promises` at most once a minute; a failed read keeps the last good one.
+  Names past #151 come from `dex[].names` (`en`; Swift writes Int-keyed
+  dictionaries as `[key, value, …]` arrays) or the cached slug in
+  `pokemon-details-v1/<id>.json` (`details.name`). It writes nothing there.
 - **Programs it runs**: `curl`, `magick` (or ImageMagick 6's
   `convert` / `identify` / `mogrify`).
 
@@ -118,7 +133,8 @@ agent; right-click it to choose which Pokémon it is.
 
 - **Network and programs**: the mod downloads from raw.githubusercontent.com
   and runs `curl` and ImageMagick. It writes only under
-  `~/.config/herdr-app/data/pokemon-agents/`. Say so before installing.
+  `~/.config/herdr-app/data/pokemon-agents/`, and reads PokeTokenBar's save
+  file when it's there. Say so before installing.
 - Don't draw an image before its file exists: render the Poké Ball until
   `loadSprite` resolves, so a missing file is never cached as broken.
 - `init(props, cx)`'s first argument isn't the overlay's props; read
@@ -131,7 +147,8 @@ agent; right-click it to choose which Pokémon it is.
   compute the current position (`from + (target − from) · progress`).
 - Herdr's `done` becomes `idle` as soon as the tab is seen, so the `✓` is
   short-lived on the shown tab.
-- Limits: 151 Pokémon; up to ~1 Pokémon per 128 px of width before they
+- Limits: the first 151 without PokeTokenBar, any National Dex number with
+  it; up to ~1 Pokémon per 128 px of width before they
   crowd (tags then hide). exec calls time out after 30 s; one sprite needs
   ~4 small downloads, and failures retry after a minute.
 - Tested on Linux with ImageMagick 7 and Herdr app 0.1.12; macOS and Windows

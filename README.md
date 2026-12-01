@@ -1,5 +1,11 @@
 # herdr-pokemon-agents
 
+> **This fork works with [PokeTokenBar](https://github.com/chattymin/PokeTokenBar).**
+> The agents become the Pokémon you raise and collect there, instead of random
+> ones from the first 151, so your PokeTokenBar collection shows up in Herdr too.
+> See [Your PokeTokenBar collection](#your-poketokenbar-collection). The original
+> mod is [mathieucroset/herdr-pokemon-agents](https://github.com/mathieucroset/herdr-pokemon-agents).
+
 A [Herdr](https://herdr.dev) mod: every agent is a pixel-art Pokémon (the first
 151) roaming a strip at the bottom of the window. Working agents walk, idle ones
 stroll and nap, blocked ones stop and call for you. Click a Pokémon to jump to
@@ -38,11 +44,24 @@ the block height when enlarging Pokémon to leave room above their heads.
 
 Needs `curl` and [ImageMagick](https://imagemagick.org) on PATH.
 
+## Your PokeTokenBar collection
+
+If you use [PokeTokenBar](https://github.com/chattymin/PokeTokenBar) on macOS,
+the agents are the Pokémon you own there: the stages the Pokémon you are
+raising has reached, and every species in your Pokédex (the rule PokeTokenBar's
+own Pokédex uses). New agents get one of them, and the picker lists only them.
+A small collection repeats Pokémon. Without PokeTokenBar, or before it has a
+Pokémon, it's the first 151 as before. The collection is read again once a
+minute.
+
 ## What it reaches
 
 On first use the mod downloads sprites and icons from raw.githubusercontent.com
 into `~/.config/herdr-app/data/pokemon-agents/` and cuts them into GIFs with
-ImageMagick. It doesn't read anything else and sends nothing anywhere.
+ImageMagick. It reads PokeTokenBar's save file
+(`~/Library/Application Support/PokeTokenBar/companion-state.json`) and its
+cached Pokémon names (`pokemon-details-v1/`), without writing to them. It
+doesn't read anything else and sends nothing anywhere.
 
 ## Credits
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased (fork)
+
+### Added
+- With [PokeTokenBar](https://github.com/chattymin/PokeTokenBar), agents are
+  the Pokémon you own there (the stages your current Pokémon has reached and
+  every species in your Pokédex), and the picker lists only them. Pokémon past
+  the first 151 work too. Without PokeTokenBar it's the first 151 as before.
+
+### Changed
+- The picker downloads only the icons it shows that aren't on disk yet,
+  instead of all 151 at once.
+
 ## v0.2.0 (2026-11-07)
 
 ### Added

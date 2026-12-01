@@ -1,11 +1,13 @@
 // Pokémon agents: every agent is a pixel-art Pokémon roaming a strip at the bottom of the window.
 // Working ones walk around, idle ones stroll and nap, blocked ones stop and call for you.
-// Click one to go to its agent; right-click to choose which of the first 151 it is.
+// Click one to go to its agent; right-click to choose which it is: from your PokeTokenBar
+// collection when there is one (collection.js), else from the first 151.
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { agents, spaces, theme, settings, run, props, shared, setShared, openOverlay, closeOverlay, nextCommand } from "herdr";
-import { NAMES, COUNT, nameOf, dexNo } from "./names.js";
+import { COUNT, nameOf, dexNo } from "./names.js";
 import { loadSprite, ensureIcons, iconPath, imageMagick } from "./sprites.js";
+import { collection, collectionReady, refreshCollection, extraName } from "./collection.js";
 
 const KEY = "pokemon-agents"; // shared state: { panes: { <pane id>: <dex number> } }
 const SLOT = 128; // width of one Pokémon's column (sprite + name tag)
@@ -36,20 +38,29 @@ function hash(s) {
   return h >>> 0;
 }
 
+// The Pokémon an agent can be: your PokeTokenBar collection when there is one, else the first 151.
+const FIRST_151 = Array.from({ length: COUNT }, (_, i) => i + 1);
+const pool = () => collection() ?? FIRST_151;
+const nameFor = (id) => (id >= 1 && id <= COUNT ? nameOf(id) : extraName(id) ?? dexNo(id));
+
 // Saved picks first; a new agent gets a Pokémon nobody on screen has yet (stable per pane).
+// A saved pick outside the pool is picked again. A small pool repeats Pokémon.
 function assign(list) {
-  const saved = savedPicks();
   const ids = {};
   const fresh = {};
+  const choices = pool();
+  const allowed = new Set(choices);
+  const saved = savedPicks();
   const used = new Set();
   for (const a of list) {
     const id = saved[slotOf(a)];
-    if (id >= 1 && id <= COUNT) { ids[a.address] = id; used.add(id); }
+    if (allowed.has(id)) { ids[a.address] = id; used.add(id); }
   }
   for (const a of list) {
     if (ids[a.address]) continue;
-    let id = (hash(slotOf(a)) % COUNT) + 1;
-    for (let i = 0; i < COUNT && used.has(id); i++) id = (id % COUNT) + 1;
+    const start = hash(slotOf(a)) % choices.length;
+    let id = choices[start];
+    for (let i = 1; i < choices.length && used.has(id); i++) id = choices[(start + i) % choices.length];
     ids[a.address] = id;
     if (a.pane) fresh[a.pane] = id; // only remember agents that have a pane (sub-agents don't)
     used.add(id);
@@ -83,8 +94,8 @@ function moodOf(a, tabs, now) {
 function matches(query) {
   const f = query.trim().toLowerCase().replace(/^#/, "");
   const out = [];
-  for (let id = 1; id <= COUNT; id++) {
-    const name = NAMES[id - 1].toLowerCase();
+  for (const id of pool()) {
+    const name = nameFor(id).toLowerCase();
     if (!f || name.includes(f) || String(id) === f.replace(/^0+/, "") || String(id).padStart(3, "0").startsWith(f)) out.push(id);
   }
   return out;
@@ -141,6 +152,8 @@ export default class PokemonAgents extends View {
 
   tick(cx) {
     const now = Date.now();
+    refreshCollection(); // at most once a minute; the next tick sees what it read
+    if (!collectionReady()) return; // picking now would save picks from the wrong pool
     const list = agents();
     const tabs = tabsById();
     const { ids, fresh } = assign(list);
@@ -150,6 +163,8 @@ export default class PokemonAgents extends View {
     const lo = SLOT / 2;
     const hi = Math.max(lo, this.width - SLOT / 2);
     let changed = false;
+    const poolKey = String(collection());
+    if (poolKey !== this.poolKey) { this.poolKey = poolKey; changed = true; } // the collection changed
     const live = new Set();
     list.forEach((a, i) => {
       live.add(a.address);
@@ -254,6 +269,7 @@ export default class PokemonAgents extends View {
           .child("No agents yet. Each agent you start shows up here as a Pokémon."),
       );
     }
+    if (!collectionReady()) return root; // for the first moment, until the collection is read
     if (this.magick === false) {
       root.child(
         div().absolute().top(8).right(12).text_size(11).text_color(t.muted)
@@ -270,7 +286,7 @@ export default class PokemonAgents extends View {
       const m = this.mons[a.address];
       const f = m?.moving ? clamp((now - m.start) / m.dur, 0, 1) : 1;
       const cx0 = m ? m.from + ((m.moving ? m.target : m.x) - m.from) * f : this.width / 2;
-      const text = this.hover === a.address ? `${nameOf(ids[a.address])} · ${tagOf(a, tabs)}` : tagOf(a, tabs);
+      const text = this.hover === a.address ? `${nameFor(ids[a.address])} · ${tagOf(a, tabs)}` : tagOf(a, tabs);
       const half = Math.min(SLOT - 8, text.length * 6 + 18) / 2;
       if (placed.every(([l, r]) => cx0 + half + 6 < l || cx0 - half - 6 > r)) {
         placed.push([cx0 - half, cx0 + half]);
@@ -320,7 +336,7 @@ export default class PokemonAgents extends View {
         : mood === "sleep" ? div().text_color(t.muted).frames(["z", "zZ", "zZz", "zZ"], 700)
         : null;
 
-      const name = hovered ? `${nameOf(id)} · ${tag}` : tag;
+      const name = hovered ? `${nameFor(id)} · ${tag}` : tag;
       root.child(
         div()
           .id(`mon-${a.address}`)
@@ -374,7 +390,9 @@ export default class PokemonAgents extends View {
     cx.timer.after(300, () => this.input.focus());
     cx.spawn(async (cx) => {
       try {
-        await ensureIcons(COUNT);
+        await refreshCollection();
+        cx.notify(); // the list may have changed to your collection
+        await ensureIcons(pool());
         this.icons = "ready";
       } catch {
         this.icons = "failed";
@@ -404,8 +422,8 @@ export default class PokemonAgents extends View {
         h_flex().items_center().justify_between()
           .child(
             v_flex().min_w(0).gap(2)
-              .child(div().text_size(15).font_semibold().text_color(t.foreground).child("Choose a Pokémon"))
-              .child(div().text_size(11.5).text_color(t.muted).truncate().child(`for ${p.tag ?? "this agent"} · now ${nameOf(p.current)}`)),
+              .child(div().text_size(15).font_semibold().text_color(t.foreground).child(collection() ? "Choose from your PokeTokenBar collection" : "Choose a Pokémon"))
+              .child(div().text_size(11.5).text_color(t.muted).truncate().child(`for ${p.tag ?? "this agent"} · now ${nameFor(p.current)}`)),
           )
           .child(div().text_size(11).text_color(t.dim).child("Esc")),
       )
@@ -436,7 +454,7 @@ export default class PokemonAgents extends View {
                     : div().w(80).h(60).flex_none(),
                 )
                 .child(div().text_size(9.5).text_color(t.dim).child(dexNo(id)))
-                .child(div().w_full().px(2).text_center().truncate().text_size(11).text_color(t.foreground).child(NAMES[id - 1]));
+                .child(div().w_full().px(2).text_center().truncate().text_size(11).text_color(t.foreground).child(nameFor(id)));
             }),
           ),
         ),
