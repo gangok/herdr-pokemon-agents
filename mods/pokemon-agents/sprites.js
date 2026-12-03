@@ -77,7 +77,8 @@ function resolve(anims, name) {
 
 // One facing of one animation as a looping GIF, pixel-doubled with nearest neighbour.
 // Returns its size and the box its visible pixels fill (feet = box bottom).
-async function cut(sheet, anim, row, scale, out) {
+// With `outline` (a color), each frame gets a 1-pixel ring of it in a 1-pixel margin, and no box.
+async function cut(sheet, anim, row, scale, out, outline) {
   const [w, h] = (await im("identify", ["-format", "%w %h", sheet])).split(" ").map(Number);
   const rows = Math.max(1, Math.floor(h / anim.fh));
   const cols = Math.max(1, Math.floor(w / anim.fw));
@@ -86,12 +87,19 @@ async function cut(sheet, anim, row, scale, out) {
   // Durations are game frames (1/60 s); GIF delays are 1/100 s.
   const cs = (anim.durations.length ? anim.durations : [10]).slice(0, n).map((d) => Math.max(2, Math.round((d * 100) / 60)));
   const delay = cs.slice(0, -1).map((c, i) => `t==${i}?${c}:`).join("") + cs[cs.length - 1];
+  const ring = outline
+    ? ["-bordercolor", "none", "-border", "1", "-write", "mpr:frames",
+       "-alpha", "extract", "-morphology", "Dilate", "Diamond:1", "-background", outline, "-alpha", "shape",
+       "null:", "mpr:frames", "-layers", "composite"]
+    : [];
   await im("convert", [
     sheet, "-crop", `${n * anim.fw}x${anim.fh}+0+${y}`, "+repage",
     "-crop", `${anim.fw}x${anim.fh}`, "+repage",
+    ...ring,
     "-scale", `${scale * 100}%`,
     "-set", "delay", `%[fx:${delay}]`, "-set", "dispose", "Background", "-loop", "0", out,
   ]);
+  if (outline) return null;
   const box = await im("convert", [out, "-coalesce", "-background", "none", "-flatten", "-format", "%@", "info:"]);
   const m = box.match(/(\d+)x(\d+)\+(-?\d+)\+(-?\d+)/);
   const fw = anim.fw * scale;
@@ -100,35 +108,70 @@ async function cut(sheet, anim, row, scale, out) {
   return { w: fw, h: fh, box: bb };
 }
 
+async function cachedMeta(file) {
+  if (!(await fs.exists(file).catch(() => false))) return null;
+  try {
+    const meta = JSON.parse(await fs.readFile(file, "utf8"));
+    return meta.version === VERSION ? meta : null;
+  } catch {
+    return null;
+  }
+}
+
+// The animations a Pokémon's sprite set is cut from.
+function picks(anims) {
+  const walk = resolve(anims, "Walk");
+  if (!walk) throw new Error("no walking animation");
+  const pick = { Walk: walk, Idle: resolve(anims, "Idle") ?? walk };
+  pick.Sleep = resolve(anims, "Sleep") ?? pick.Idle;
+  return pick;
+}
+
 // Builds (once) and returns the sprite set for a Pokémon: { walkR, walkL, idleR, idleL, sleep },
 // each { path, w, h, box }. Cached on disk; meta.json is written last and marks it done.
 export async function loadSprite(id) {
   const dir = `${DATA}/sprites/${pad(id)}`;
   const metaFile = `${dir}/meta.json`;
-  if (await fs.exists(metaFile).catch(() => false)) {
-    try {
-      const meta = JSON.parse(await fs.readFile(metaFile, "utf8"));
-      if (meta.version === VERSION) return meta;
-    } catch {}
-  }
+  const cached = await cachedMeta(metaFile);
+  if (cached) return cached;
   await fs.mkdir(dir, { recursive: true });
   const base = `${PMD}/${pad(id)}`;
   await curl([[`${dir}/AnimData.xml`, `${base}/AnimData.xml`]]);
-  const anims = parseAnims(await fs.readFile(`${dir}/AnimData.xml`, "utf8"));
-  const walk = resolve(anims, "Walk");
-  if (!walk) throw new Error("no walking animation");
-  const pick = { Walk: walk, Idle: resolve(anims, "Idle") ?? walk };
-  pick.Sleep = resolve(anims, "Sleep") ?? pick.Idle;
+  const pick = picks(parseAnims(await fs.readFile(`${dir}/AnimData.xml`, "utf8")));
   const sheets = [...new Set(Object.values(pick).map((a) => a.name))];
   await curl(sheets.map((n) => [`${dir}/${n}.png`, `${base}/${n}-Anim.png`]));
   // Big Pokémon (Onix, Gyarados...) have big frames: draw those at 1x.
-  const scale = walk.fh > 64 ? 1 : 2;
+  const scale = pick.Walk.fh > 64 ? 1 : 2;
   const meta = { version: VERSION, id, scale };
   for (const [key, which, row] of CUTS) {
     const anim = pick[which];
     const file = `${key}.gif`;
     const size = await cut(`${dir}/${anim.name}.png`, anim, row, scale, `${dir}/${file}`);
     meta[key] = { path: `${DATA_REL}/sprites/${pad(id)}/${file}`, ...size };
+  }
+  await fs.writeFile(metaFile, JSON.stringify(meta));
+  return meta;
+}
+
+// The same set with a ring of `color` (#rrggbb) around the Pokémon. Its boxes are the plain set's
+// moved by the margin, so the two stand on the same spot. Cached per color.
+export async function loadOutlined(id, color) {
+  const hex = /^#([0-9a-f]{6}(?:[0-9a-f]{2})?)$/i.exec(color)?.[1].toLowerCase();
+  if (!hex) throw new Error(`can't outline in ${color}`);
+  const plain = await loadSprite(id);
+  const dir = `${DATA}/sprites/${pad(id)}`;
+  const metaFile = `${dir}/outline-${hex}.json`;
+  const cached = await cachedMeta(metaFile);
+  if (cached) return cached;
+  const pick = picks(parseAnims(await fs.readFile(`${dir}/AnimData.xml`, "utf8")));
+  const s = plain.scale;
+  const meta = { version: VERSION, id, scale: s };
+  for (const [key, which, row] of CUTS) {
+    const anim = pick[which];
+    const file = `${key}-${hex}.gif`;
+    await cut(`${dir}/${anim.name}.png`, anim, row, s, `${dir}/${file}`, `#${hex}`);
+    const p = plain[key];
+    meta[key] = { path: `${DATA_REL}/sprites/${pad(id)}/${file}`, w: p.w + 2 * s, h: p.h + 2 * s, box: { ...p.box, x: p.box.x + s, y: p.box.y + s } };
   }
   await fs.writeFile(metaFile, JSON.stringify(meta));
   return meta;

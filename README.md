@@ -8,8 +8,9 @@
 
 A [Herdr](https://herdr.dev) mod: every agent is a pixel-art Pokémon (the first
 151) roaming a strip at the bottom of the window. Working agents walk, idle ones
-stroll and nap, blocked ones stop and call for you. Click a Pokémon to jump to
-its agent, right-click to choose which Pokémon it is.
+stroll and nap, blocked ones stop and call for you. The Pokémon of the tab
+you're looking at has an outline and its name on its tag. Click a Pokémon to
+jump to its agent, right-click to choose which Pokémon it is.
 
 ![Pokémon agents](preview.png)
 

@@ -6,7 +6,7 @@ import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { agents, spaces, theme, settings, run, props, shared, setShared, openOverlay, closeOverlay, nextCommand } from "herdr";
 import { COUNT, nameOf, dexNo } from "./names.js";
-import { loadSprite, ensureIcons, iconPath, imageMagick } from "./sprites.js";
+import { loadSprite, loadOutlined, ensureIcons, iconPath, imageMagick } from "./sprites.js";
 import { collection, collectionReady, refreshCollection, extraName } from "./collection.js";
 
 const KEY = "pokemon-agents"; // shared state: { panes: { <pane id>: <dex number> } }
@@ -70,7 +70,7 @@ function assign(list) {
 
 function tabsById() {
   const out = {};
-  for (const s of spaces()) for (const t of s.tabs) out[t.id] = { ...t, space_name: s.name };
+  for (const s of spaces()) for (const t of s.tabs) out[t.id] = { ...t, space_name: s.name, current: s.active && t.active };
   return out;
 }
 
@@ -115,6 +115,7 @@ export default class PokemonAgents extends View {
     this.height = 112;
     this.mons = {}; // address -> { x, from, target, dir, moving, start, dur, pauseUntil, mood }
     this.sprites = {}; // dex number -> meta | "loading" | { error }
+    this.outlined = {}; // "<dex number>|<color>" -> the same, ringed, for the tab on screen
     this.hover = null;
     this.magick = null; // null: not checked yet
     cx.spawn(async (cx) => {
@@ -134,17 +135,17 @@ export default class PokemonAgents extends View {
     });
   }
 
-  // Loads one Pokémon's sprites in the background; a failed one retries after a minute.
-  want(id, cx) {
-    const cur = this.sprites[id];
+  // Loads one sprite set into `cache` in the background; a failed one retries after a minute.
+  want(cache, key, load, cx) {
+    const cur = cache[key];
     if (cur === "loading" || (cur && !cur.error)) return;
     if (cur?.error && Date.now() - cur.at < 60000) return;
-    this.sprites[id] = "loading";
+    cache[key] = "loading";
     cx.spawn(async (cx) => {
       try {
-        this.sprites[id] = await loadSprite(id);
+        cache[key] = await load();
       } catch (e) {
-        this.sprites[id] = { error: String(e?.message ?? e), at: Date.now() };
+        cache[key] = { error: String(e?.message ?? e), at: Date.now() };
       }
       cx.notify();
     });
@@ -158,7 +159,14 @@ export default class PokemonAgents extends View {
     const tabs = tabsById();
     const { ids, fresh } = assign(list);
     if (Object.keys(fresh).length) savePicks(fresh); // keeps new agents' Pokémon stable
-    if (this.magick) for (const id of new Set(Object.values(ids))) this.want(id, cx);
+    if (this.magick) {
+      for (const id of new Set(Object.values(ids))) this.want(this.sprites, id, () => loadSprite(id), cx);
+      const color = theme().foreground;
+      for (const a of list) {
+        const id = ids[a.address];
+        if (tabs[a.tab]?.current && this.sprites[id]?.walkR) this.want(this.outlined, `${id}|${color}`, () => loadOutlined(id, color), cx);
+      }
+    }
 
     const lo = SLOT / 2;
     const hi = Math.max(lo, this.width - SLOT / 2);
@@ -277,16 +285,19 @@ export default class PokemonAgents extends View {
       );
     }
 
-    const order = [...list].sort((a, b) => (this.mons[a.address]?.x ?? 0) - (this.mons[b.address]?.x ?? 0));
-    // Name tags never overlap: the ones that matter most (hovered, needs you, focused) win.
-    const rank = (a) => (this.hover === a.address ? 0 : a.status === "blocked" ? 1 : a.status === "done" ? 2 : a.focused ? 3 : 4);
+    // The Pokémon of the tab on screen: drawn on top, its tag always shown with its name.
+    const here = (a) => !!tabs[a.tab]?.current;
+    const label = (a) => (this.hover === a.address || here(a) ? `${nameFor(ids[a.address])} · ${tagOf(a, tabs)}` : tagOf(a, tabs));
+    const order = [...list].sort((a, b) => here(a) - here(b) || (this.mons[a.address]?.x ?? 0) - (this.mons[b.address]?.x ?? 0));
+    // Name tags never overlap: the ones that matter most (hovered, on screen, needs you) win.
+    const rank = (a) => (this.hover === a.address ? 0 : here(a) ? 1 : a.status === "blocked" ? 2 : a.status === "done" ? 3 : 4);
     const placed = [];
     const showTag = new Set();
     for (const a of [...list].sort((x, y) => rank(x) - rank(y))) {
       const m = this.mons[a.address];
       const f = m?.moving ? clamp((now - m.start) / m.dur, 0, 1) : 1;
       const cx0 = m ? m.from + ((m.moving ? m.target : m.x) - m.from) * f : this.width / 2;
-      const text = this.hover === a.address ? `${nameFor(ids[a.address])} · ${tagOf(a, tabs)}` : tagOf(a, tabs);
+      const text = label(a);
       const half = Math.min(SLOT - 8, text.length * 6 + 18) / 2;
       if (placed.every(([l, r]) => cx0 + half + 6 < l || cx0 - half - 6 > r)) {
         placed.push([cx0 - half, cx0 + half]);
@@ -300,14 +311,17 @@ export default class PokemonAgents extends View {
       const meta = this.sprites[id];
       const tag = tagOf(a, tabs);
       const hovered = this.hover === a.address;
+      const current = here(a);
       const x = m.moving ? m.target : m.x;
 
       let body;
       let headY = ground - 40 * scale;
       if (meta && meta.walkR) {
-        const s = mood === "sleep" ? meta.sleep
-          : m.moving ? (m.dir === "r" ? meta.walkR : meta.walkL)
-          : (m.dir === "r" ? meta.idleR : meta.idleL);
+        const ringed = current ? this.outlined[`${id}|${t.foreground}`] : null;
+        const set = ringed?.walkR ? ringed : meta;
+        const s = mood === "sleep" ? set.sleep
+          : m.moving ? (m.dir === "r" ? set.walkR : set.walkL)
+          : (m.dir === "r" ? set.idleR : set.idleL);
         // Stand the sprite's visible feet on the ground line, centered on its visible body.
         const left = SLOT / 2 - (s.box.x + s.box.w / 2) * scale;
         const top = ground - (s.box.y + s.box.h) * scale;
@@ -336,7 +350,7 @@ export default class PokemonAgents extends View {
         : mood === "sleep" ? div().text_color(t.muted).frames(["z", "zZ", "zZz", "zZ"], 700)
         : null;
 
-      const name = hovered ? `${nameFor(id)} · ${tag}` : tag;
+      const name = label(a);
       root.child(
         div()
           .id(`mon-${a.address}`)
@@ -362,12 +376,16 @@ export default class PokemonAgents extends View {
           .when(showTag.has(a.address), (el) => el.child(
             h_flex()
               .absolute().left(4).w(SLOT - 8).top(ground + 6).h(LABEL_H)
-              .justify_center().items_center().gap(4)
-              .child(div().flex_none().size(6).rounded_full().bg(t[a.status] ?? t.idle))
+              .justify_center().items_center()
               .child(
-                div().min_w(0).truncate().text_size(10.5)
-                  .text_color(hovered || a.focused ? t.foreground : t.muted)
-                  .child(name),
+                h_flex().min_w(0).max_w_full().h_full().items_center().gap(4)
+                  .when(current, (el) => el.px(6).rounded(LABEL_H / 2).bg(t.selected).border_1().border_color(t.accent))
+                  .child(div().flex_none().size(6).rounded_full().bg(t[a.status] ?? t.idle))
+                  .child(
+                    div().min_w(0).truncate().text_size(10.5)
+                      .text_color(hovered || current ? t.foreground : t.muted)
+                      .child(name),
+                  ),
               ),
           )),
       );

@@ -7,10 +7,16 @@
   the Pokémon you own there (the stages your current Pokémon has reached and
   every species in your Pokédex), and the picker lists only them. Pokémon past
   the first 151 work too. Without PokeTokenBar it's the first 151 as before.
+- The Pokémon of the tab on screen stands out: it wears an outline in the
+  theme's text color, is drawn above the others, and its tag reads
+  `<Pokémon> · <tab>` on a pill. Its outlined sprites are cut the first time
+  it's on screen.
 
 ### Changed
 - The picker downloads only the icons it shows that aren't on disk yet,
   instead of all 151 at once.
+- When tags collide, the tag of the tab on screen wins over a blocked or
+  finished agent's. Their `!` and `✓` bubbles stay.
 
 ## v0.2.0 (2026-11-07)
 

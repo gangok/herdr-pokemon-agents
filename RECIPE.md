@@ -28,11 +28,15 @@ agent; right-click it to choose which Pokémon it is.
   Name tags and picker icons keep their size. Missing or invalid values use
   `1`; increase the block height for larger Pokémon.
 - **A name tag** under each Pokémon, 10.5 px text in `muted` (`foreground`
-  when hovered or focused), preceded by a 6 px dot in the agent's status color
+  when hovered or on the shown tab), preceded by a 6 px dot in the agent's status color
   (`theme().working | blocked | done | idle`). The tag is the tab's name when
-  the tab was named, otherwise the space's name. Hovered, it reads
+  the tab was named, otherwise the space's name. Hovered or on the shown tab, it reads
   `<Pokémon> · <tag>`. Tags never overlap: when two would collide, the one
-  that matters more stays (hovered > blocked > done > focused > the rest).
+  that matters more stays (hovered > shown tab > blocked > done > the rest).
+- **The shown tab's Pokémon** (agents in the active tab of the active space)
+  is drawn above the others, wears a 1-pixel ring in `foreground` around its
+  sprite, and its tag sits on a fully rounded pill with a `selected`
+  background and a 1 px `accent` border.
 - **Bubbles above the head**, 12.5 px bold white on a 7 px-rounded pill:
   `!` on `blocked` (opacity pulse 0.7 ↔ 1 every 900 ms), `✓` on `done`.
   A sleeping Pokémon shows `z` → `zZ` → `zZz` → `zZ` in `muted`, 700 ms apart.
@@ -60,7 +64,7 @@ agent; right-click it to choose which Pokémon it is.
   A null `changed_at` (nothing changed since Herdr started) counts as idle
   all along: it sleeps.
 - **blocked**: stops where it is (mid-walk too), stands, `!` bubble; its tag
-  wins over neighbours.
+  wins over neighbours other than a hovered one or the shown tab's.
 - **done**: stops, stands, `✓` bubble. Herdr turns `done` into `idle` once
   the person looks at the tab.
 - **Click**: `pane.focus { pane }`: Herdr shows that agent's tab and pane
@@ -94,7 +98,7 @@ agent; right-click it to choose which Pokémon it is.
   the same mod opened with `openOverlay({ mod: "pokemon-agents", kind:
   "dialog", width: 640, height: 560, props: { picker: true, slot, current,
   tag } })` draws the picker. It decides which in `init` from `props().picker`.
-- **herdr functions**: `agents()`, `spaces()` (tab `named` / `changed_at`),
+- **herdr functions**: `agents()`, `spaces()` (space `active`, tab `named` / `changed_at` / `active`),
   `theme()`, `run("pane.focus")` / `run("agent.focus")`, `shared` / `setShared("pokemon-agents",
   { panes: { <pane id>: <dex no> } })` (oldest entries dropped past 300),
   `openOverlay` / `closeOverlay`, `nextCommand()` (`pick`), `exec`, `appHome()`,
@@ -117,6 +121,11 @@ agent; right-click it to choose which Pokémon it is.
     (durations are 1/60 s game frames, GIF delays 1/100 s). Then measure the
     visible box with `-coalesce -background none -flatten -format %@ info:`
     and store sizes and boxes in `meta.json`, written last as the "done" mark.
+  - Outlined sets, once a Pokémon is on the shown tab: the same cuts with
+    `-bordercolor none -border 1 -write mpr:frames -alpha extract -morphology Dilate Diamond:1 -background <foreground> -alpha shape null: mpr:frames -layers composite`
+    before `-scale`, saved as `<key>-<hex>.gif` and `outline-<hex>.json`.
+    Their boxes are the plain ones moved by the margin, so both stand on the
+    same spot. The plain set shows until the outlined one is ready.
   - Picker icons: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-vii/icons/<id>.png`,
     the shown ones not on disk yet in one `curl --parallel` call, then one
     `magick mogrify -scale 200%`.
@@ -164,6 +173,9 @@ agent; right-click it to choose which Pokémon it is.
   strolls rarely and, 3 minutes after its last change, sleeps with `zZz`.
 - An agent waiting for permission stops and shows a pulsing `!`, and its
   name tag stays visible next to a crowd.
+- The shown tab's Pokémon has a `foreground` outline, is drawn above the
+  others and its tag reads `<Pokémon> · <tag>` on a pill; switching tabs
+  moves all three to the new tab's Pokémon.
 - Clicking a Pokémon shows its agent; right-clicking opens the picker with
   151 icons; searching "pika" leaves Pikachu, Enter or a click picks it, and
   the strip shows the new Pokémon. After restarting Herdr it is still there.
