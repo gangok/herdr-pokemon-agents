@@ -31,12 +31,14 @@ agent; right-click it to choose which Pokémon it is.
   when hovered or on the shown tab), preceded by a 6 px dot in the agent's status color
   (`theme().working | blocked | done | idle`). The tag is the tab's name when
   the tab was named, otherwise the space's name. Hovered or on the shown tab, it reads
-  `<Pokémon> · <tag>`. Tags never overlap: when two would collide, the one
-  that matters more stays (hovered > shown tab > blocked > done > the rest).
+  `<Pokémon> · <tag>`. When two tags would collide, the one that matters
+  more stays (hovered > blocked > done > the rest). The shown tab's tag gives
+  way only to a hovered one and is drawn over the others instead of hiding
+  them, so they don't blink as it walks by.
 - **The shown tab's Pokémon** (agents in the active tab of the active space)
   is drawn above the others, wears a 1-pixel ring in `foreground` around its
   sprite, and its tag sits on a fully rounded pill with a `selected`
-  background and a 1 px `accent` border.
+  background over `chrome` and a 1 px `accent` border.
 - **Bubbles above the head**, 12.5 px bold white on a 7 px-rounded pill:
   `!` on `blocked` (opacity pulse 0.7 ↔ 1 every 900 ms), `✓` on `done`.
   A sleeping Pokémon shows `z` → `zZ` → `zZz` → `zZ` in `muted`, 700 ms apart.
@@ -64,7 +66,7 @@ agent; right-click it to choose which Pokémon it is.
   A null `changed_at` (nothing changed since Herdr started) counts as idle
   all along: it sleeps.
 - **blocked**: stops where it is (mid-walk too), stands, `!` bubble; its tag
-  wins over neighbours other than a hovered one or the shown tab's.
+  wins over neighbours other than a hovered one.
 - **done**: stops, stands, `✓` bubble. Herdr turns `done` into `idle` once
   the person looks at the tab.
 - **Click**: `pane.focus { pane }`: Herdr shows that agent's tab and pane

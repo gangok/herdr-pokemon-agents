@@ -15,8 +15,8 @@
 ### Changed
 - The picker downloads only the icons it shows that aren't on disk yet,
   instead of all 151 at once.
-- When tags collide, the tag of the tab on screen wins over a blocked or
-  finished agent's. Their `!` and `✓` bubbles stay.
+- The tag of the tab on screen is drawn over the tags it meets instead of
+  hiding them, so they don't blink as it walks by. Only a hovered tag hides it.
 
 ## v0.2.0 (2026-11-07)
 

@@ -289,7 +289,9 @@ export default class PokemonAgents extends View {
     const here = (a) => !!tabs[a.tab]?.current;
     const label = (a) => (this.hover === a.address || here(a) ? `${nameFor(ids[a.address])} · ${tagOf(a, tabs)}` : tagOf(a, tabs));
     const order = [...list].sort((a, b) => here(a) - here(b) || (this.mons[a.address]?.x ?? 0) - (this.mons[b.address]?.x ?? 0));
-    // Name tags never overlap: the ones that matter most (hovered, on screen, needs you) win.
+    // Name tags never overlap: the ones that matter most (hovered, needs you) win. The pill of the
+    // tab on screen gives way only to a hovered tag and covers the others instead of hiding them,
+    // so they don't blink as it walks by.
     const rank = (a) => (this.hover === a.address ? 0 : here(a) ? 1 : a.status === "blocked" ? 2 : a.status === "done" ? 3 : 4);
     const placed = [];
     const showTag = new Set();
@@ -300,7 +302,7 @@ export default class PokemonAgents extends View {
       const text = label(a);
       const half = Math.min(SLOT - 8, text.length * 6 + 18) / 2;
       if (placed.every(([l, r]) => cx0 + half + 6 < l || cx0 - half - 6 > r)) {
-        placed.push([cx0 - half, cx0 + half]);
+        if (!here(a)) placed.push([cx0 - half, cx0 + half]);
         showTag.add(a.address);
       }
     }
@@ -378,13 +380,18 @@ export default class PokemonAgents extends View {
               .absolute().left(4).w(SLOT - 8).top(ground + 6).h(LABEL_H)
               .justify_center().items_center()
               .child(
-                h_flex().min_w(0).max_w_full().h_full().items_center().gap(4)
-                  .when(current, (el) => el.px(6).rounded(LABEL_H / 2).bg(t.selected).border_1().border_color(t.accent))
-                  .child(div().flex_none().size(6).rounded_full().bg(t[a.status] ?? t.idle))
+                h_flex().min_w(0).max_w_full().h_full()
+                  // the strip's color under the pill, so the tags it covers don't show through
+                  .when(current, (el) => el.rounded(LABEL_H / 2).bg(t.chrome))
                   .child(
-                    div().min_w(0).truncate().text_size(10.5)
-                      .text_color(hovered || current ? t.foreground : t.muted)
-                      .child(name),
+                    h_flex().min_w(0).max_w_full().h_full().items_center().gap(4)
+                      .when(current, (el) => el.px(6).rounded(LABEL_H / 2).bg(t.selected).border_1().border_color(t.accent))
+                      .child(div().flex_none().size(6).rounded_full().bg(t[a.status] ?? t.idle))
+                      .child(
+                        div().min_w(0).truncate().text_size(10.5)
+                          .text_color(hovered || current ? t.foreground : t.muted)
+                          .child(name),
+                      ),
                   ),
               ),
           )),
