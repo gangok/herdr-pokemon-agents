@@ -4,7 +4,8 @@ A strip along the bottom of the Herdr window where every agent is a pixel-art
 Pokémon: one you own in PokeTokenBar when you use it, else one of the first
 151. Working agents walk back and forth, idle ones
 stroll and fall asleep after a while, a blocked agent stops and shows a
-pulsing "!", and a finished one shows a "✓". Click a Pokémon to jump to its
+pulsing "!", and a finished one shows a "✓". One left idle for days fades
+away. Click a Pokémon to jump to its
 agent; right-click it to choose which Pokémon it is.
 
 ![Pokémon agents](preview.png)
@@ -32,13 +33,19 @@ agent; right-click it to choose which Pokémon it is.
   (`theme().working | blocked | done | idle`). The tag is the tab's name when
   the tab was named, otherwise the space's name. Hovered or on the shown tab, it reads
   `<Pokémon> · <tag>`. When two tags would collide, the one that matters
-  more stays (hovered > blocked > done > the rest). The shown tab's tag gives
+  more stays (hovered > blocked > done > the rest > faded ones, fainter
+  last). The shown tab's tag gives
   way only to a hovered one and is drawn over the others instead of hiding
   them, so they don't blink as it walks by.
 - **The shown tab's Pokémon** (agents in the active tab of the active space)
   is drawn above the others, wears a 1-pixel ring in `foreground` around its
   sprite, and its tag sits on a fully rounded pill with a `selected`
   background over `chrome` and a 1 px `accent` border.
+- **Fading**: an `idle` agent's Pokémon is fully opaque until 3 days after its
+  last state change, then its opacity falls linearly to 0.08 at 7 days and
+  stays there (`.opacity()` on its column, so the tag and bubble fade too).
+  Hovered or on the shown tab, it's opaque. Faded Pokémon are drawn under
+  the others.
 - **Bubbles above the head**, 12.5 px bold white on a 7 px-rounded pill:
   `!` on `blocked` (opacity pulse 0.7 ↔ 1 every 900 ms), `✓` on `done`.
   A sleeping Pokémon shows `z` → `zZ` → `zZz` → `zZ` in `muted`, 700 ms apart.
@@ -69,6 +76,12 @@ agent; right-click it to choose which Pokémon it is.
   wins over neighbours other than a hovered one.
 - **done**: stops, stands, `✓` bubble. Herdr turns `done` into `idle` once
   the person looks at the tab.
+- **Fading clock**: each agent's last state and when it changed, as
+  `localStorage` `changed` = `{ <address>: { s, at } }`, stamped whenever its
+  status changes. `done` and `idle` count as one state, so looking at a
+  finished agent doesn't restart the clock; working, blocked or done again
+  does. Entries for agents gone more than 30 days are dropped. Herdr's
+  `changed_at` can't serve: it is null after every launch.
 - **Click**: `pane.focus { pane }`: Herdr shows that agent's tab and pane
   (`agent.focus { terminal }` for a sub-agent, which has no pane).
 - **Right-click**: opens the picker for that agent. Click a Pokémon (or type
@@ -104,6 +117,7 @@ agent; right-click it to choose which Pokémon it is.
   `theme()`, `run("pane.focus")` / `run("agent.focus")`, `shared` / `setShared("pokemon-agents",
   { panes: { <pane id>: <dex no> } })` (oldest entries dropped past 300),
   `openOverlay` / `closeOverlay`, `nextCommand()` (`pick`), `exec`, `appHome()`,
+  `localStorage` (`changed`),
   `fs/promises` (`exists`, `mkdir`, `readFile`, `writeFile`).
 - **Motion**: one `cx.timer.every(250)` that only calls `cx.notify()` when a
   walk starts or ends, a mood changes, or an agent comes or goes. Each
@@ -181,5 +195,8 @@ agent; right-click it to choose which Pokémon it is.
 - Clicking a Pokémon shows its agent; right-clicking opens the picker with
   151 icons; searching "pika" leaves Pikachu, Enter or a click picks it, and
   the strip shows the new Pokémon. After restarting Herdr it is still there.
+- An agent left idle 3 days starts fading and is at 8 % from 7 days; hovering
+  it or showing its tab brings it back in full, and putting it to work
+  resets it.
 - `alt-shift-p` (with the `keys.json` snippet) opens the picker for the
   focused agent.

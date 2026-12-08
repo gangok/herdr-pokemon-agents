@@ -11,6 +11,11 @@
   theme's text color, is drawn above the others, and its tag reads
   `<Pokémon> · <tab>` on a pill. Its outlined sprites are cut the first time
   it's on screen.
+- A Pokémon whose agent has been idle for 3 days starts to fade, down to 8 %
+  at 7 days. It shows in full while hovered or on the shown tab, is drawn
+  under the others, and its tag comes last when tags collide. Each agent's
+  last state change is kept in the mod's `localStorage`, since Herdr's
+  `changed_at` starts empty at every launch.
 
 ### Changed
 - The picker downloads only the icons it shows that aren't on disk yet,

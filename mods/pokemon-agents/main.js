@@ -1,7 +1,8 @@
 // Pokémon agents: every agent is a pixel-art Pokémon roaming a strip at the bottom of the window.
 // Working ones walk around, idle ones stroll and nap, blocked ones stop and call for you.
-// Click one to go to its agent; right-click to choose which it is: from your PokeTokenBar
-// collection when there is one (collection.js), else from the first 151.
+// Ones left idle for days fade away. Click one to go to its agent; right-click to choose
+// which it is: from your PokeTokenBar collection when there is one (collection.js), else
+// from the first 151.
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { agents, spaces, theme, settings, run, props, shared, setShared, openOverlay, closeOverlay, nextCommand } from "herdr";
@@ -15,6 +16,10 @@ const LABEL_H = 18; // name tag under the feet
 const FEET = 24; // ground line, px above the strip's bottom
 const SPEED = { working: 70, idle: 32 }; // px per second
 const SLEEP_AFTER = 3 * 60 * 1000; // idle this long: fall asleep
+const DAY = 86400000;
+const FADE_FROM = 3 * DAY; // idle this long: start fading
+const FADE_TO = 7 * DAY; // faintest from here on
+const FADE_MIN = 0.08;
 
 // ---- who is which Pokémon -------------------------------------------------------
 
@@ -117,6 +122,9 @@ export default class PokemonAgents extends View {
     this.sprites = {}; // dex number -> meta | "loading" | { error }
     this.outlined = {}; // "<dex number>|<color>" -> the same, ringed, for the tab on screen
     this.hover = null;
+    // Each agent's last state and when it changed (ms), kept across restarts: changed_at isn't.
+    try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
+    if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
     this.magick = null; // null: not checked yet
     cx.spawn(async (cx) => {
       this.magick = !!(await imageMagick());
@@ -151,11 +159,38 @@ export default class PokemonAgents extends View {
     });
   }
 
+  // Stamps agents whose state changed. Done and idle count as one: looking at a
+  // finished agent turns done into idle, and looking isn't the agent doing anything.
+  track(list, now) {
+    let dirty = false;
+    for (const a of list) {
+      const s = a.status === "done" ? "idle" : a.status;
+      if (this.changed[a.address]?.s === s) continue;
+      this.changed[a.address] = { s, at: now };
+      dirty = true;
+    }
+    if (!dirty) return false;
+    // Gone and old: the list alone is empty right after a start.
+    const listed = new Set(list.map((a) => a.address));
+    for (const [k, c] of Object.entries(this.changed)) if (!listed.has(k) && now - c.at > 30 * DAY) delete this.changed[k];
+    localStorage.setItem("changed", JSON.stringify(this.changed));
+    return true;
+  }
+
+  // 1 until an idle agent has been quiet FADE_FROM, then fainter each day down to FADE_MIN at FADE_TO.
+  fadeOf(a, now) {
+    if (a.status !== "idle") return 1;
+    const quiet = now - (this.changed[a.address]?.at ?? now);
+    const f = (quiet - FADE_FROM) / (FADE_TO - FADE_FROM);
+    return f <= 0 ? 1 : Math.max(FADE_MIN, 1 - (1 - FADE_MIN) * f);
+  }
+
   tick(cx) {
     const now = Date.now();
+    const list = agents();
+    if (this.track(list, now)) cx.notify(); // a new stamp can bring a faded Pokémon back
     refreshCollection(); // at most once a minute; the next tick sees what it read
     if (!collectionReady()) return; // picking now would save picks from the wrong pool
-    const list = agents();
     const tabs = tabsById();
     const { ids, fresh } = assign(list);
     if (Object.keys(fresh).length) savePicks(fresh); // keeps new agents' Pokémon stable
@@ -288,14 +323,17 @@ export default class PokemonAgents extends View {
     // The Pokémon of the tab on screen: drawn on top, its tag always shown with its name.
     const here = (a) => !!tabs[a.tab]?.current;
     const label = (a) => (this.hover === a.address || here(a) ? `${nameFor(ids[a.address])} · ${tagOf(a, tabs)}` : tagOf(a, tabs));
-    const order = [...list].sort((a, b) => here(a) - here(b) || (this.mons[a.address]?.x ?? 0) - (this.mons[b.address]?.x ?? 0));
-    // Name tags never overlap: the ones that matter most (hovered, needs you) win. The pill of the
-    // tab on screen gives way only to a hovered tag and covers the others instead of hiding them,
-    // so they don't blink as it walks by.
-    const rank = (a) => (this.hover === a.address ? 0 : here(a) ? 1 : a.status === "blocked" ? 2 : a.status === "done" ? 3 : 4);
+    // Hovered or on screen, a faded Pokémon shows in full.
+    const alpha = (a) => (this.hover === a.address || here(a) ? 1 : this.fadeOf(a, now));
+    // Faded ones are drawn under the others.
+    const order = [...list].sort((a, b) => here(a) - here(b) || alpha(a) - alpha(b) || (this.mons[a.address]?.x ?? 0) - (this.mons[b.address]?.x ?? 0));
+    // Name tags never overlap: the ones that matter most (hovered, needs you) win, and faded ones
+    // come last. The pill of the tab on screen gives way only to a hovered tag and covers the
+    // others instead of hiding them, so they don't blink as it walks by.
+    const rank = (a) => (this.hover === a.address ? 0 : here(a) ? 1 : a.status === "blocked" ? 2 : a.status === "done" ? 3 : alpha(a) < 1 ? 5 : 4);
     const placed = [];
     const showTag = new Set();
-    for (const a of [...list].sort((x, y) => rank(x) - rank(y))) {
+    for (const a of [...list].sort((x, y) => rank(x) - rank(y) || alpha(y) - alpha(x))) {
       const m = this.mons[a.address];
       const f = m?.moving ? clamp((now - m.start) / m.dur, 0, 1) : 1;
       const cx0 = m ? m.from + ((m.moving ? m.target : m.x) - m.from) * f : this.width / 2;
@@ -361,6 +399,7 @@ export default class PokemonAgents extends View {
           .h_full()
           .w(SLOT)
           .left(x - SLOT / 2)
+          .opacity(alpha(a))
           .transition("left", { duration: Math.max(1, Math.round(m.moving ? m.dur : m.dur || 150)), easing: "linear" })
           .cursor_pointer()
           .on_hover((h, cx) => {
