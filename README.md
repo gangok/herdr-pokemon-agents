@@ -59,7 +59,7 @@ minute.
 ## What it reaches
 
 On first use the mod downloads sprites and icons from raw.githubusercontent.com
-into `~/.config/herdr-app/data/pokemon-agents/` and cuts them into GIFs with
+into `~/.config/herdr-app/data/pokemon-agents/` and cuts them into frame strips with
 ImageMagick. It reads PokeTokenBar's save file
 (`~/Library/Application Support/PokeTokenBar/companion-state.json`) and its
 cached Pokémon names (`pokemon-details-v1/`), without writing to them. It

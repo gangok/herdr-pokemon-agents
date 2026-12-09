@@ -120,11 +120,17 @@ agent; right-click it to choose which Pokémon it is.
   `localStorage` (`changed`),
   `fs/promises` (`exists`, `mkdir`, `readFile`, `writeFile`).
 - **Motion**: one `cx.timer.every(250)` that only calls `cx.notify()` when a
-  walk starts or ends, a mood changes, or an agent comes or goes. Each
-  Pokémon's 128 px column is absolutely positioned with
-  `.transition("left", { duration: <walk time>, easing: "linear" })`, so the
-  walk itself is native. Sprite frames are animated GIFs (`image()` plays
-  them); bubbles use `.loop("opacity")` and `.frames()`.
+  walk starts or ends, a mood changes, or an agent comes or goes, and one
+  `cx.timer.every(33)` that calls it only when a Pokémon would show
+  differently: moved a pixel or reached its next sprite frame (standing and
+  sleeping ones turn frames on a 100 ms grid, so they redraw together). Each
+  Pokémon's 128 px column is absolutely positioned at
+  `from + (target − from) · progress`, and its sprite is one frame of a
+  strip seen through a frame-sized `overflow_hidden()` box. Not
+  `.transition("left")` or an animated `image()`: each asks for a redraw of
+  the whole window on every display refresh (120 Hz on a ProMotion screen),
+  while this redraws about 30 times a second at most. Bubbles use
+  `.loop("opacity")` and `.frames()`.
 - **Art, fetched at first use** into `~/.config/herdr-app/data/pokemon-agents/`
   (nothing Pokémon ships in the repo):
   - Sprites: `https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/sprite/<0025>/`
@@ -133,13 +139,15 @@ agent; right-click it to choose which Pokémon it is.
     row per facing: 0 down, 1 down-right, 2 right, 6 left, 7 down-left.
     Cut `walkR` (row 2), `walkL` (6), `idleR` (1), `idleL` (7), `sleep` (0,
     or the last row if fewer) with ImageMagick:
-    `magick sheet.png -crop <n·fw>x<fh>+0+<row·fh> +repage -crop <fw>x<fh> +repage -scale 200% -set delay '%[fx:t==0?13:t==1?17:…]' -set dispose Background -loop 0 out.gif`
-    (durations are 1/60 s game frames, GIF delays 1/100 s). Then measure the
-    visible box with `-coalesce -background none -flatten -format %@ info:`
-    and store sizes and boxes in `meta.json`, written last as the "done" mark.
+    `magick sheet.png -crop <n·fw>x<fh>+0+<row·fh> +repage -crop <fw>x<fh> +repage -scale 200% +repage +append strip-<key>.png`,
+    the frames side by side. Then measure the visible box with
+    `strip-<key>.png -crop <2·fw>x<2·fh> +repage -background none -flatten -format %@ info:`
+    and store each strip's frame size, box and frame times (the
+    `<Duration>`s are 1/60 s game frames) in `meta.json`, written last as the
+    "done" mark.
   - Outlined sets, once a Pokémon is on the shown tab: the same cuts with
     `-bordercolor none -border 1 -write mpr:frames -alpha extract -morphology Dilate Diamond:1 -background <foreground> -alpha shape null: mpr:frames -layers composite`
-    before `-scale`, saved as `<key>-<hex>.gif` and `outline-<hex>.json`.
+    before `-scale`, saved as `strip-<key>-<hex>.png` and `outline-<hex>.json`.
     Their boxes are the plain ones moved by the margin, so both stand on the
     same spot. The plain set shows until the outlined one is ready.
   - Picker icons: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-vii/icons/<id>.png`,
@@ -167,9 +175,8 @@ agent; right-click it to choose which Pokémon it is.
 - An agent can briefly have no `pane` when it appears: don't persist picks
   keyed by anything but a pane id, or that agent's Pokémon will change once
   the pane shows up.
-- `transition("left")` animates from the last drawn position, so the
-  element needs a stable `.id()` per agent, and a stop mid-walk must
-  compute the current position (`from + (target − from) · progress`).
+- A stop mid-walk must keep the current position
+  (`from + (target − from) · progress`), or the Pokémon jumps.
 - Herdr's `done` becomes `idle` as soon as the tab is seen, so the `✓` is
   short-lived on the shown tab.
 - Limits: the first 151 without PokeTokenBar, any National Dex number with

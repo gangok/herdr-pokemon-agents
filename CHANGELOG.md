@@ -22,6 +22,10 @@
   instead of all 151 at once.
 - The tag of the tab on screen is drawn over the tags it meets instead of
   hiding them, so they don't blink as it walks by. Only a hovered tag hides it.
+- Walks and sprite frames are stepped by the mod, about 30 times a second at
+  most, instead of by a `left` transition and animated GIFs that each redraw
+  Herdr's whole window on every display refresh. Sprites are cut into frame
+  strips (cut again once), and they keep moving while Herdr isn't focused.
 
 ## v0.2.0 (2026-11-07)
 

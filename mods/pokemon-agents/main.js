@@ -15,6 +15,12 @@ const SLOT = 128; // width of one Pokémon's column (sprite + name tag)
 const LABEL_H = 18; // name tag under the feet
 const FEET = 24; // ground line, px above the strip's bottom
 const SPEED = { working: 70, idle: 32 }; // px per second
+// How often walks and sprite frames move on (about 30 fps). Each step redraws the whole window,
+// and a native transition or an animated image would ask for one on every display refresh.
+const FRAME_MS = 33;
+// Standing and sleeping Pokémon turn their frames on this grid: out of step with each other, they
+// would otherwise redraw the strip on nearly every FRAME_MS while nobody walks.
+const REST_FRAME_MS = 100;
 const SLEEP_AFTER = 3 * 60 * 1000; // idle this long: fall asleep
 const DAY = 86400000;
 const FADE_FROM = 3 * DAY; // idle this long: start fading
@@ -110,6 +116,23 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const rand = (lo, hi) => lo + Math.random() * (hi - lo);
 const zoom = () => (Number(settings()?.zoom) > 0 ? Number(settings().zoom) : 1);
 
+// Where a Pokémon is at `now`: a walk goes from `from` to `target` at an even pace.
+const xAt = (m, now) => (m.moving ? m.from + (m.target - m.from) * clamp((now - m.start) / m.dur, 0, 1) : m.x);
+
+// The time a Pokémon's sprite frames go by.
+const spriteClock = (m, now) => (m.moving ? now : Math.floor(now / REST_FRAME_MS) * REST_FRAME_MS);
+
+// The frame of a strip that shows at `now`, for an animation that started at `t0`.
+function frameAt(frames, t0, now) {
+  const total = frames.reduce((a, b) => a + b, 0);
+  let t = (((now - t0) % total) + total) % total;
+  for (let i = 0; i < frames.length; i++) {
+    if (t < frames[i]) return i;
+    t -= frames[i];
+  }
+  return frames.length - 1;
+}
+
 // ---- the view -------------------------------------------------------------------
 
 export default class PokemonAgents extends View {
@@ -118,7 +141,9 @@ export default class PokemonAgents extends View {
     if (this.picker) return this.initPicker(cx);
     this.width = 900;
     this.height = 112;
-    this.mons = {}; // address -> { x, from, target, dir, moving, start, dur, pauseUntil, mood }
+    this.mons = {}; // address -> { x, from, target, dir, moving, start, dur, pauseUntil, mood, phase }
+    this.shown = {}; // address -> what the last render drew: { x, s, t0, i }
+    this.seen = null; // the last tick's look(): agents, their tabs and picks
     this.sprites = {}; // dex number -> meta | "loading" | { error }
     this.outlined = {}; // "<dex number>|<color>" -> the same, ringed, for the tab on screen
     this.hover = null;
@@ -131,6 +156,7 @@ export default class PokemonAgents extends View {
       cx.notify();
     });
     cx.timer.every(250, (cx) => this.tick(cx));
+    cx.timer.every(FRAME_MS, (cx) => this.frame(cx));
     // keys.json: "alt-shift-p": "pokemon-agents.pick" chooses the focused agent's Pokémon.
     cx.spawn(async () => {
       for (;;) {
@@ -185,14 +211,19 @@ export default class PokemonAgents extends View {
     return f <= 0 ? 1 : Math.max(FADE_MIN, 1 - (1 - FADE_MIN) * f);
   }
 
+  // What Herdr says about the agents and their tabs, and who is which Pokémon.
+  look(list = agents()) {
+    return { list, tabs: tabsById(), ...assign(list) };
+  }
+
   tick(cx) {
     const now = Date.now();
     const list = agents();
     if (this.track(list, now)) cx.notify(); // a new stamp can bring a faded Pokémon back
     refreshCollection(); // at most once a minute; the next tick sees what it read
     if (!collectionReady()) return; // picking now would save picks from the wrong pool
-    const tabs = tabsById();
-    const { ids, fresh } = assign(list);
+    this.seen = this.look(list);
+    const { tabs, ids, fresh } = this.seen;
     if (Object.keys(fresh).length) savePicks(fresh); // keeps new agents' Pokémon stable
     if (this.magick) {
       for (const id of new Set(Object.values(ids))) this.want(this.sprites, id, () => loadSprite(id), cx);
@@ -214,7 +245,8 @@ export default class PokemonAgents extends View {
       let m = this.mons[a.address];
       if (!m) {
         const x = clamp(((i + 0.5) / list.length) * this.width + rand(-20, 20), lo, hi);
-        m = this.mons[a.address] = { x, from: x, target: x, dir: Math.random() < 0.5 ? "l" : "r", moving: false, start: 0, dur: 0, pauseUntil: now + rand(300, 2500), mood: null };
+        // `phase` keeps standing and sleeping Pokémon out of step with each other.
+        m = this.mons[a.address] = { x, from: x, target: x, dir: Math.random() < 0.5 ? "l" : "r", moving: false, start: 0, dur: 0, pauseUntil: now + rand(300, 2500), mood: null, phase: rand(0, 60000) };
         changed = true;
       }
       const mood = moodOf(a, tabs, now);
@@ -225,7 +257,6 @@ export default class PokemonAgents extends View {
           // The strip got narrower mid-walk: stop inside it instead of walking off the edge.
           m.x = m.target = clamp(m.from + (m.target - m.from) * f, lo, hi);
           m.moving = false;
-          m.dur = 150;
           m.pauseUntil = now + rand(1000, 3000);
           changed = true;
         } else if (f >= 1) {
@@ -237,7 +268,6 @@ export default class PokemonAgents extends View {
           // Stop where it is: something needs the person, or it fell asleep.
           m.x = m.target = m.from + (m.target - m.from) * f;
           m.moving = false;
-          m.dur = 150;
           changed = true;
         }
       } else if ((mood === "working" || mood === "idle") && now >= m.pauseUntil && hi > lo) {
@@ -256,10 +286,23 @@ export default class PokemonAgents extends View {
           m.pauseUntil = now + rand(1000, 3000);
         }
       }
-      if (!m.moving && (m.x < lo || m.x > hi)) { m.x = m.target = clamp(m.x, lo, hi); m.dur = 150; changed = true; }
+      if (!m.moving && (m.x < lo || m.x > hi)) { m.x = m.target = clamp(m.x, lo, hi); changed = true; }
     });
     for (const k of Object.keys(this.mons)) if (!live.has(k)) { delete this.mons[k]; changed = true; }
     if (changed) cx.notify();
+  }
+
+  // Redraws only when a Pokémon would show differently: moved a pixel or reached its next frame.
+  frame(cx) {
+    const now = Date.now();
+    for (const [address, d] of Object.entries(this.shown)) {
+      const m = this.mons[address];
+      if (!m) continue;
+      if (Math.round(xAt(m, now)) !== d.x || (d.s && frameAt(d.s.frames, d.t0, spriteClock(m, now)) !== d.i)) {
+        cx.notify();
+        return;
+      }
+    }
   }
 
   openPicker(a, id, tag) {
@@ -281,10 +324,10 @@ export default class PokemonAgents extends View {
     const configuredScale = props()?.scale;
     const scale = Number.isFinite(configuredScale) && configuredScale > 0 ? configuredScale : 1;
     const now = Date.now();
-    const list = agents();
-    const tabs = tabsById();
-    const { ids } = assign(list);
+    // The redraws between ticks, about 30 a second while one walks, reuse what the last tick read.
+    const { list, tabs, ids } = this.seen ?? this.look();
     const ground = this.height - FEET;
+    this.shown = {};
 
     const root = div()
       .id("pokemon-strip")
@@ -335,8 +378,7 @@ export default class PokemonAgents extends View {
     const showTag = new Set();
     for (const a of [...list].sort((x, y) => rank(x) - rank(y) || alpha(y) - alpha(x))) {
       const m = this.mons[a.address];
-      const f = m?.moving ? clamp((now - m.start) / m.dur, 0, 1) : 1;
-      const cx0 = m ? m.from + ((m.moving ? m.target : m.x) - m.from) * f : this.width / 2;
+      const cx0 = m ? xAt(m, now) : this.width / 2;
       const text = label(a);
       const half = Math.min(SLOT - 8, text.length * 6 + 18) / 2;
       if (placed.every(([l, r]) => cx0 + half + 6 < l || cx0 - half - 6 > r)) {
@@ -352,7 +394,8 @@ export default class PokemonAgents extends View {
       const tag = tagOf(a, tabs);
       const hovered = this.hover === a.address;
       const current = here(a);
-      const x = m.moving ? m.target : m.x;
+      const x = xAt(m, now);
+      const shown = (this.shown[a.address] = { x: Math.round(x) });
 
       let body;
       let headY = ground - 40 * scale;
@@ -367,9 +410,15 @@ export default class PokemonAgents extends View {
         const top = ground - (s.box.y + s.box.h) * scale;
         headY = ground - s.box.h * scale;
         const shadowW = Math.max(14, Math.round(s.box.w * 0.7)) * scale;
+        // A walk starts its steps from the first frame; standing and sleeping run on their own.
+        const t0 = m.moving ? m.start : (m.phase ?? 0);
+        const i = frameAt(s.frames, t0, spriteClock(m, now));
+        Object.assign(shown, { s, t0, i });
         body = div()
           .child(div().absolute().left(SLOT / 2 - shadowW / 2).top(ground - 2 * scale).w(shadowW).h(6 * scale).rounded_full().bg("#00000030"))
-          .child(image(s.path).absolute().left(left).top(top).w(s.w * scale).h(s.h * scale));
+          // One frame of the strip shows through a frame-sized window.
+          .child(div().absolute().left(left).top(top).w(s.w * scale).h(s.h * scale).overflow_hidden()
+            .child(image(s.path).absolute().left(-i * s.w * scale).top(0).w(s.w * s.frames.length * scale).h(s.h * scale)));
       } else {
         // Loading (or no ImageMagick): a little Poké Ball waits in its place.
         const r = 9 * scale;
@@ -400,7 +449,6 @@ export default class PokemonAgents extends View {
           .w(SLOT)
           .left(x - SLOT / 2)
           .opacity(alpha(a))
-          .transition("left", { duration: Math.max(1, Math.round(m.moving ? m.dur : m.dur || 150)), easing: "linear" })
           .cursor_pointer()
           .on_hover((h, cx) => {
             const next = h ? a.address : this.hover === a.address ? null : this.hover;
